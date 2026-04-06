@@ -35,6 +35,77 @@ For reproducible measurements in your environment, use
 [`examples/offline_inference/spec_decode.py`](../../../examples/offline_inference/spec_decode.py)
 or the [benchmark CLI guide](../../benchmarking/cli.md).
 
+## Configuration Reference
+
+The `--speculative-config` (or `-sc`) CLI option accepts a JSON object with the following keys to configure speculative decoding:
+
+### Required Parameters
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `method` | string | The speculative method to use. Options: `ngram`, `ngram_gpu`, `draft_model`, `eagle`, `eagle3`, `mtp`, `medusa`, `mlp_speculator`, `suffix`, `extract_hidden_states`, `dflash`. |
+| `num_speculative_tokens` | integer | The number of tokens to speculate. Must be greater than 0. |
+
+### Model Configuration
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `model` | string | The name/path of the draft model, eagle head, or additional weights. Required for model-based methods. |
+| `quantization` | string | Quantization method for the draft model (e.g., `awq`, `gptq`, `fp8`). |
+| `revision` | string | Specific model version to use (branch, tag, or commit id). |
+| `code_revision` | string | Specific revision for model code on Hugging Face Hub. |
+| `max_model_len` | integer | Maximum sequence length for the draft model. |
+
+### Parallelism Configuration
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `draft_tensor_parallel_size` | integer | Tensor parallelism size for the draft model. Can be 1 or match the target model's TP size. |
+| `moe_backend` | string | MoE backend for the draft model. Inherits from target model if not specified. |
+
+### N-gram Specific
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `prompt_lookup_max` | integer | Maximum n-gram window size for N-gram proposer. |
+| `prompt_lookup_min` | integer | Minimum n-gram window size. Defaults to `prompt_lookup_max` if not set. |
+
+### Advanced Options
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `parallel_drafting` | boolean | `false` | Enable parallel drafting (tokens generated in parallel). Compatible with EAGLE and draft model methods. |
+| `disable_padded_drafter_batch` | boolean | `false` | Disable input padding for speculative decoding. Affects EAGLE method. |
+| `use_local_argmax_reduction` | boolean | `false` | Use vocab-parallel local argmax to reduce communication overhead. |
+| `speculative_token_tree` | string | auto | Custom token tree structure as a string representation of list of tuples. |
+| `rejection_sample_method` | string | `"strict"` | Rejection sampling method: `strict`, `probabilistic`, or `synthetic`. |
+| `synthetic_acceptance_rate` | float | `null` | Average acceptance rate for synthetic rejection sampling (0-1). |
+
+### Suffix Decoding Specific
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `suffix_decoding_max_tree_depth` | integer | `24` | Maximum depth of suffix decoding trees. |
+| `suffix_decoding_max_cached_requests` | integer | `10000` | Maximum cached requests in global suffix tree. Set to 0 to disable. |
+| `suffix_decoding_max_spec_factor` | float | `1.0` | Maximum speculation factor (controls speculation length). |
+| `suffix_decoding_min_token_prob` | float | `0.1` | Minimum token probability for suffix decoding (0-1). |
+
+### Usage Example
+
+```bash
+# N-gram speculative decoding
+vllm serve meta-llama/Llama-2-7b-chat-hf \
+  --speculative-config '{"method": "ngram", "num_speculative_tokens": 5, "prompt_lookup_max": 5}'
+
+# Draft model with EAGLE
+vllm serve meta-llama/Llama-2-7b-chat-hf \
+  --speculative-config '{"method": "eagle", "model": "yuhuili/EAGLE-LLaMA3-Instruct-8B", "num_speculative_tokens": 4}'
+
+# MTP with DeepSeek model
+vllm serve deepseek-ai/deepseek-chat \
+  --speculative-config '{"method": "mtp", "num_speculative_tokens": 1}'
+```
+
 ## Lossless guarantees of Speculative Decoding
 
 In vLLM, speculative decoding aims to enhance inference efficiency while maintaining accuracy. This section addresses the lossless guarantees of
@@ -46,9 +117,9 @@ speculative decoding, breaking down the guarantees into three key areas:
    in [Accelerating Large Language Model Decoding with Speculative Sampling](https://arxiv.org/pdf/2302.01318)
 
 2. **Algorithmic Losslessness**
-   \- vLLM’s implementation of speculative decoding is algorithmically validated to be lossless. Key validation tests include:
+   \- vLLM's implementation of speculative decoding is algorithmically validated to be lossless. Key validation tests include:
 
-    > - **Rejection Sampler Convergence**: Ensures that samples from vLLM’s rejection sampler align with the target
+    > - **Rejection Sampler Convergence**: Ensures that samples from vLLM's rejection sampler align with the target
     >   distribution. [View Test Code](https://github.com/vllm-project/vllm/blob/47b65a550866c7ffbd076ecb74106714838ce7da/tests/samplers/test_rejection_sampler.py#L252)
     > - **Greedy Sampling Equality**: Confirms that greedy sampling with speculative decoding matches greedy sampling
     >   without it. This verifies that vLLM's speculative decoding framework, when integrated with the vLLM forward pass and the vLLM rejection sampler,
